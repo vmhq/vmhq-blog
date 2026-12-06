@@ -1,6 +1,6 @@
 services:
   blog:
-    image: git.vmhq.cl/vmhq/vmhq-blog:latest
+    image: registry.vmhq.cl/vmhq/vmhq-blog:latest
     ports:
       - "9845:80"
     volumes:
