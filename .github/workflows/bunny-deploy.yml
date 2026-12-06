@@ -9,6 +9,7 @@ on:
 
 jobs:
   deploy:
+    if: github.server_url == 'https://github.com'  # solo en GitHub; en git.cafe publica zot.yml (2026-12-05)
     runs-on: ubuntu-latest
     name: Upload script
 
