@@ -1,6 +1,4 @@
-import { readFile } from "node:fs/promises";
-import { extname, resolve, sep } from "node:path";
-import { fileExists, StorageError, writeFiles, type WriteFile } from "./storage";
+import { StorageError, type BlobStore, type WriteFile } from "./blob-store";
 import { loadAllPosts } from "./posts-repo";
 import { generateRSS, generateSitemap } from "../src/lib/feeds";
 import {
@@ -20,8 +18,9 @@ import {
 
 export interface ApiEnv {
   BLOG_API_TOKEN: string;
-  DATA_DIR: string;
   SITE_URL: string;
+  /** Where posts and images live: the local disk (Bun) or R2 (Cloudflare Worker). */
+  store: BlobStore;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -65,17 +64,17 @@ function toBase64(buffer: ArrayBuffer): string {
 }
 
 async function handleListPosts(env: ApiEnv): Promise<Response> {
-  const posts = await loadAllPosts(env.DATA_DIR);
+  const posts = await loadAllPosts(env.store);
   return json(posts);
 }
 
 async function handleRss(env: ApiEnv): Promise<Response> {
-  const posts = await loadAllPosts(env.DATA_DIR);
+  const posts = await loadAllPosts(env.store);
   return xml(generateRSS(posts, env.SITE_URL), "application/rss+xml");
 }
 
 async function handleSitemap(env: ApiEnv): Promise<Response> {
-  const posts = await loadAllPosts(env.DATA_DIR);
+  const posts = await loadAllPosts(env.store);
   return xml(generateSitemap(posts, env.SITE_URL), "application/xml");
 }
 
@@ -88,27 +87,27 @@ const IMAGE_CONTENT_TYPES: Record<string, string> = {
   ".avif": "image/avif",
 };
 
-// Only used locally (bun run dev proxies /images/posts here). In Docker,
-// nginx serves this path straight from the posts_data volume instead.
+const IMAGE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+function extensionOf(filename: string): string {
+  const dot = filename.lastIndexOf(".");
+  return dot === -1 ? "" : filename.slice(dot).toLowerCase();
+}
+
+// Post images are content-addressed by slug and never rewritten, so they are
+// cached for a year, as nginx did when it served the Docker volume.
 async function handleImage(pathname: string, env: ApiEnv): Promise<Response> {
   const filename = pathname.replace(/^\/images\/posts\//, "");
-  const contentType = IMAGE_CONTENT_TYPES[extname(filename).toLowerCase()];
-  if (!contentType || filename.includes("/") || filename.includes("..")) {
+  const contentType = IMAGE_CONTENT_TYPES[extensionOf(filename)];
+  if (!contentType || !filename || filename.includes("/") || filename.includes("..")) {
     return json({ error: "Not found." }, 404);
   }
 
-  const root = resolve(env.DATA_DIR, "images/posts");
-  const fullPath = resolve(root, filename);
-  if (fullPath !== root && !fullPath.startsWith(root + sep)) {
-    return json({ error: "Not found." }, 404);
-  }
-
-  try {
-    const data = await readFile(fullPath);
-    return new Response(data, { headers: { "Content-Type": contentType } });
-  } catch {
-    return json({ error: "Not found." }, 404);
-  }
+  const object = await env.store.readObject(`images/posts/${filename}`);
+  if (!object) return json({ error: "Not found." }, 404);
+  return new Response(object.body, {
+    headers: { "Content-Type": contentType, "Cache-Control": IMAGE_CACHE_CONTROL },
+  });
 }
 
 async function handlePublishPost(request: Request, env: ApiEnv): Promise<Response> {
@@ -156,7 +155,6 @@ async function handlePublishPost(request: Request, env: ApiEnv): Promise<Respons
     return json({ error: `Too many images. Maximum is ${MAX_IMAGES_PER_POST} per post.` }, 400);
   }
 
-  const storage = { dataDir: env.DATA_DIR };
   const postPath = buildPostFilePath(slug, date);
 
   const files: WriteFile[] = [
@@ -181,11 +179,11 @@ async function handlePublishPost(request: Request, env: ApiEnv): Promise<Respons
   }
 
   try {
-    if (await fileExists(storage, postPath)) {
+    if (await env.store.exists(postPath)) {
       return json({ error: `A post with slug '${slug}' already exists for ${date} (${postPath}).` }, 409);
     }
 
-    await writeFiles(storage, files);
+    await env.store.writeFiles(files);
 
     return json(
       {

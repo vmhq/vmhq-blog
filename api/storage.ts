@@ -1,28 +1,13 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
+import { StorageError, type WriteFile } from "./blob-store";
 
 export interface StorageOptions {
   dataDir: string;
 }
 
-export interface WriteTextFile {
-  path: string;
-  text: string;
-}
-
-export interface WriteBinaryFile {
-  path: string;
-  base64: string;
-}
-
-export type WriteFile = WriteTextFile | WriteBinaryFile;
-
-export class StorageError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "StorageError";
-  }
-}
+export { StorageError } from "./blob-store";
+export type { WriteBinaryFile, WriteFile, WriteTextFile } from "./blob-store";
 
 function resolveWithinDataDir(dataDir: string, relativePath: string): string {
   const root = resolve(dataDir);

@@ -1,37 +1,16 @@
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { parseFrontmatter, type Post } from "../src/lib/parse-post";
 import { createPost, isValidPost, sortPostsByNewest } from "../src/lib/post-model";
+import type { BlobStore } from "./blob-store";
 
-async function collectMarkdownFiles(dir: string): Promise<string[]> {
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-
-  const files: string[] = [];
-  for (const entry of entries) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await collectMarkdownFiles(fullPath)));
-    } else if (entry.name.endsWith(".md")) {
-      files.push(fullPath);
-    }
-  }
-  return files;
-}
-
-export async function loadAllPosts(dataDir: string): Promise<Post[]> {
-  const files = await collectMarkdownFiles(join(dataDir, "posts"));
+export async function loadAllPosts(store: BlobStore): Promise<Post[]> {
+  const keys = (await store.listKeys("posts/")).filter((key) => key.endsWith(".md"));
   const posts = await Promise.all(
-    files.map(async (file) => {
-      const raw = await readFile(file, "utf-8");
+    keys.map(async (key) => {
+      const raw = await store.readText(key);
+      if (raw === null) return null;
       const { data, body } = parseFrontmatter(raw);
       return createPost(data, body);
     })
   );
-  return sortPostsByNewest(posts.filter(isValidPost));
+  return sortPostsByNewest(posts.filter((post): post is Post => post !== null && isValidPost(post)));
 }

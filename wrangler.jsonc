@@ -1,0 +1,24 @@
+// Cloudflare Worker for blog.vmhq.cl: static build + Posts API, posts and images in R2.
+// Secret (not in this file): BLOG_API_TOKEN, set with `bunx wrangler secret put BLOG_API_TOKEN`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vmhq-blog",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // The Worker decides every route (API, images, SPA fallback); see worker/index.ts.
+    "run_worker_first": true,
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "r2_buckets": [{ "binding": "POSTS", "bucket_name": "vmhq-blog" }],
+  "vars": {
+    "SITE_URL": "https://blog.vmhq.cl"
+  },
+  // No *.workers.dev or preview URLs: the blog is only served on its own domain.
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}

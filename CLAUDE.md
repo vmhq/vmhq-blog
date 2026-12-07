@@ -58,7 +58,7 @@ bun run lint
 
 ## Content Model
 
-Posts are **not** read from git at runtime. The frontend fetches them from the Posts API (`GET /api/posts`) at runtime — see `src/lib/posts.ts` (`usePosts()` hook) — and the API reads/writes them from `DATA_DIR` on local disk (`./data` locally, a Docker named volume in production). Never reintroduce `import.meta.glob` over `posts/` in `src/lib/posts.ts`.
+Posts are **not** read from git at runtime. The frontend fetches them from the Posts API (`GET /api/posts`) at runtime — see `src/lib/posts.ts` (`usePosts()` hook) — and the API reads/writes them through a `BlobStore`: the R2 bucket `vmhq-blog` in production (Cloudflare Worker, `worker/`), `DATA_DIR` on local disk (`./data`) with the Bun server. Never reintroduce `import.meta.glob` over `posts/` in `src/lib/posts.ts`.
 
 `posts/YYYY/mes/*.md` and `public/images/posts/` in this repo are a **frozen seed only**: `api/server.ts` copies them into `DATA_DIR` the first time it starts against an empty data dir (`api/seed.ts`), then never touches them again. Do not expect edits to these folders to show up on a running site — publish through `POST /api/posts` instead. Layout inside `DATA_DIR` mirrors the repo layout: `DATA_DIR/posts/YYYY/mes/*.md` and `DATA_DIR/images/posts/`.
 
@@ -83,7 +83,7 @@ Reference post images from Markdown like:
 ![Texto alternativo](/images/posts/archivo.jpg)
 ```
 
-In Docker, `/images/posts/` is served by nginx straight from the shared `posts_data` volume (`nginx.conf`, `location ^~ /images/posts/`), not from the static build.
+In production, `/images/posts/` is served by the Worker from R2 (`api/handler.ts` via `worker/r2-store.ts`), not from the static build.
 
 ## Page Titles
 
@@ -128,12 +128,20 @@ The favicon is an adaptive SVG (`public/favicon.svg`) with `@media (prefers-colo
 - `POST /api/posts` — `multipart/form-data` with `title`, `content` (Markdown body, no frontmatter), optional `slug`, `date`, `time`, and repeatable `images` file parts. Auth: `Authorization: Bearer <BLOG_API_TOKEN>`.
 - `GET /api/health` — unauthenticated health check.
 - `GET /rss.xml` / `GET /sitemap.xml` — generated on demand from `DATA_DIR`.
-- `GET /images/posts/<file>` — serves post images from `DATA_DIR/images/posts`. Only used locally, where `vite.config.ts` proxies `/images/posts` here for dev parity with the `bun run dev` flow; in Docker nginx serves this path straight from the volume instead (see `nginx.conf`).
+- `GET /images/posts/<file>` — serves post images from the store (R2 in the Worker, `DATA_DIR/images/posts` locally, where `vite.config.ts` proxies `/images/posts` here for the `bun run dev` flow), cached for a year.
 - Publishing writes the post straight to `DATA_DIR/posts/YYYY/<mes>/<slug con guiones bajos>_DD_MM.md` and images to `DATA_DIR/images/posts/<slug>-<archivo>` on local disk. No git commit, no rebuild — the post is live immediately.
-- Layout: `api/handler.ts` (portable fetch handler + routing), `api/publish.ts` (pure validation/path-building logic, tested in `api/publish.test.ts`), `api/storage.ts` (filesystem writes, path-traversal guarded), `api/posts-repo.ts` (loads/parses posts from `DATA_DIR` for `GET /api/posts` and the feeds), `api/seed.ts` (one-time bootstrap from seed dirs), `api/server.ts` (Bun entry).
+- Layout: `api/handler.ts` (portable fetch handler + routing), `api/publish.ts` (pure validation/path-building logic, tested in `api/publish.test.ts`), `api/blob-store.ts` (storage contract, key checks), `api/fs-store.ts` + `api/storage.ts` (local disk, path-traversal guarded), `worker/r2-store.ts` (R2), `api/posts-repo.ts` (loads/parses posts from the store for `GET /api/posts` and the feeds), `api/seed.ts` (one-time bootstrap from seed dirs), `api/server.ts` (Bun entry).
 - Run locally: `bun run api`. Docker: service `api` in `docker-compose.yml` (`Dockerfile.api`), not exposed on the host directly — reachable via `blog`'s nginx proxy at `/api/` on port 9845, or as `api:8787` on the Compose network. Has a `healthcheck` hitting `GET /api/health` via `bun`'s own `fetch` (no `curl`/`wget` in the alpine image); `blog` depends on `api` with `condition: service_healthy`.
 - Config via env vars (see `.env.example`): required `BLOG_API_TOKEN` (bearer token); optional `DATA_DIR` (defaults `./data` locally, `/data` in Docker), `SITE_URL`, `PORT`.
 - `posts_data` is a Docker named volume shared read-write with `api` and read-only with `blog` (mounted at `/data` in both). It is the durable store for everything published after the initial seed — it is not backed up to git. See README's Docker section for a volume backup command.
+
+## Cloudflare Worker (production)
+
+- `wrangler.jsonc` + `worker/index.ts`: static assets (`dist/`) plus the Posts API in one Worker. `run_worker_first` is on, so the Worker decides every route; it reproduces the old `nginx.conf` behavior (API paths, images from R2 with a year of cache, a year of cache for static files, 404 for a missing static file, SPA fallback to `index.html`, `www.` redirected to `SITE_URL`).
+- Bindings: `ASSETS`, `POSTS` (R2 bucket `vmhq-blog`), var `SITE_URL`, secret `BLOG_API_TOKEN` (`bunx wrangler secret put BLOG_API_TOKEN`, never in the repo).
+- `api/handler.ts` must stay free of Node imports: the Worker bundles it. Disk access lives in `api/fs-store.ts` and `api/storage.ts`, used only by `api/server.ts` and `scripts/`.
+- `workers_dev` and `preview_urls` stay `false`.
+- Deploy: `bun run deploy`. Tests: `worker/index.test.ts` runs in the node environment with an in-memory R2.
 
 ## Before Finishing Work
 

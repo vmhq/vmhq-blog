@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FsBlobStore } from "./fs-store";
 import { handleRequest, type ApiEnv } from "./handler";
 
 let dataDir: string;
@@ -9,7 +10,7 @@ let env: ApiEnv;
 
 beforeEach(async () => {
   dataDir = await mkdtemp(join(tmpdir(), "vmhq-api-test-"));
-  env = { BLOG_API_TOKEN: "secret-token", DATA_DIR: dataDir, SITE_URL: "https://example.test" };
+  env = { BLOG_API_TOKEN: "secret-token", SITE_URL: "https://example.test", store: new FsBlobStore(dataDir) };
 });
 
 afterEach(async () => {
