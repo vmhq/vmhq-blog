@@ -86,6 +86,7 @@ describe("static assets", () => {
   it("returns 404 for a missing static file instead of index.html", async () => {
     const res = await call("/assets/missing.js");
     expect(res.status).toBe(404);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
   });
 
   it("redirects www to the canonical host", async () => {

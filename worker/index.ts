@@ -32,7 +32,8 @@ async function serveStatic(request: Request, url: URL, env: WorkerEnv): Promise<
   const response = await env.ASSETS.fetch(request);
   if (response.status === 404) {
     // A missing js/css/image file is a real 404; any other path is a client-side route.
-    if (STATIC_FILE.test(url.pathname)) return response;
+    // The 404 must not keep the year-long cache that _headers gives /assets/*.
+    if (STATIC_FILE.test(url.pathname)) return withHeader(response, "Cache-Control", "no-store");
     return env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
   }
   if (response.ok && STATIC_FILE.test(url.pathname)) {
